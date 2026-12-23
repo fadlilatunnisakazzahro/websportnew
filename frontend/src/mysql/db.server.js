@@ -1,10 +1,25 @@
-import {createRequire} from "node:module"
-import { resolve } from "node:path"
-const backend=resolve(process.cwd(),"../backend")
-const load=createRequire(resolve(backend,"package.json"))
-const env={...load("dotenv").config({path:resolve(backend,".env"),quiet:true,processEnv:{}}).parsed,...process.env}
+import mysql from "mysql2/promise"
+import jwt from "jsonwebtoken"
+import {config} from "dotenv"
+import {resolve} from "node:path"
+const cloud=Boolean(process.env.VERCEL || process.env.SPORTWEB_BUILD)
+const env=cloud?process.env:{...config({path:resolve(process.cwd(),"../backend/.env"),quiet:true,processEnv:{}}).parsed,...process.env}
 const api=env.BACKEND_URL||"http://127.0.0.1:"+(env.PORT||5000)
-const pool=load("mysql2/promise").createPool({host:env.DB_HOST||"127.0.0.1",port:Number(env.DB_PORT)||3306,user:env.DB_USER||"root",password:env.DB_PASSWORD||"",database:env.DB_NAME||"sportweb_demo",dateStrings:true})
+export const pool=mysql.createPool(cloud?{
+ host:env.TIDB_HOST,port:Number(env.TIDB_PORT)||4000,user:env.TIDB_USER,password:env.TIDB_PASSWORD,
+ database:env.TIDB_DATABASE,ssl:{rejectUnauthorized:true},connectionLimit:3,dateStrings:true,enableKeepAlive:true
+}:{host:env.DB_HOST||"127.0.0.1",port:Number(env.DB_PORT)||3306,user:env.DB_USER||"root",password:env.DB_PASSWORD||"",database:env.DB_NAME||"sportweb_demo",dateStrings:true})
+export async function currentUser(authorization){
+ if(!cloud){
+  const response=await fetch(api+"/api/me",{headers:{authorization}})
+  if(!response.ok)throw Error("Please sign in again")
+  return (await response.json()).data
+ }
+ const payload=jwt.verify((authorization||"").replace(/^Bearer /,""),env.JWT_SECRET,{algorithms:["HS256"]})
+ const [rows]=await pool.execute("SELECT id,full_name,binusian_id,email,role,created_at FROM users WHERE id=? AND session_version=?",[payload.id,payload.v])
+ if(!rows.length)throw Error("Please sign in again")
+ return rows[0]
+}
 const run=async(sql,args=[])=>(await pool.execute(sql,args))[0]
 const minutes=t=>Number(t.slice(0,2))*60+Number(t.slice(3,5))
 const facility=f=>({...f,id:String(f.id),sport_type:f.category,notes:f.notes||"",location:f.location||"",description:f.description||"",image_url:f.image_url||"",open_time:f.open_time.slice(0,5),close_time:f.close_time.slice(0,5)})
@@ -12,9 +27,7 @@ const booking=b=>({...b,id:String(b.id),user_id:String(b.user_id),facility_id:St
 const select="SELECT b.*, f.name AS facility_name, f.category AS sport_type FROM bookings b JOIN facilities f ON b.facility_id=f.id WHERE "
 export async function session(authorization){
  if(!authorization)throw Error("Please sign in")
- const response=await fetch(api+"/api/me",{headers:{authorization}})
- if(!response.ok)throw Error("Please sign in again")
- const u=(await response.json()).data
+ const u=await currentUser(authorization)
  const user={...u,id:String(u.id),role:u.role}
  const Facility={
  list:async()=> (await run("SELECT * FROM facilities WHERE is_active=1")).map(f=>{const item=facility(f);if(user.role!=="admin")delete item.notes;return item}),

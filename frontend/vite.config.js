@@ -1,3 +1,4 @@
+import { nitro } from "nitro/vite"
 import { defineConfig } from "vite"
 import { tanstackStart } from "@tanstack/react-start/plugin/vite"
 import react from "@vitejs/plugin-react"
@@ -14,6 +15,6 @@ export default defineConfig({
  "base44:document":resolve("src/mysql/document.js"),
  "@":resolve("src")
  }},
- define:{"import.meta.env.VITE_LOCAL_MYSQL":"true"},
- plugins:[tanstackStart({srcDirectory:"src"}),react()]
+ define:{"import.meta.env.VITE_CLOUD":JSON.stringify(Boolean(process.env.VERCEL || process.env.SPORTWEB_BUILD)),"import.meta.env.VITE_LOCAL_MYSQL":"true"},
+ plugins:[tanstackStart({srcDirectory:"src"}),...(process.env.VERCEL || process.env.SPORTWEB_BUILD ? [nitro({preset:"vercel"})] : []),react()]
 })
